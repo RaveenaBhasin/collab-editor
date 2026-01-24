@@ -1,0 +1,38 @@
+.connection-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.connection-status.connected .status-dot {
+  background: #4caf50;
+}
+
+.connection-status.connecting .status-dot {
+  background: #ff9800;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.connection-status.disconnected .status-dot {
+  background: #f44336;
+}
+
+.status-text {
+  color: #666;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
