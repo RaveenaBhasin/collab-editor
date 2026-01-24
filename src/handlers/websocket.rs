@@ -33,6 +33,10 @@ pub enum ClientMessage {
 #[derive(Debug, Serialize)]
 #[serde(tag = "type")]
 pub enum ServerMessage {
+    /// Sent on connection with client's assigned ID
+    Connected {
+        client_id: Uuid,
+    },
     /// Full document sync
     Sync {
         content: String,
@@ -40,8 +44,7 @@ pub enum ServerMessage {
     },
     /// Operation applied by another client
     Operation {
-        #[serde(flatten)]
-        op: OperationMessage,
+        op: OperationPayload,
     },
     /// Error message
     Error {
@@ -49,16 +52,27 @@ pub enum ServerMessage {
     },
 }
 
+/// Operation payload matching frontend expected format
 #[derive(Debug, Serialize)]
-pub struct OperationMessage {
-    pub op_type: String,
-    pub position: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub text: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub length: Option<usize>,
+pub struct OperationPayload {
+    /// Client that originated this operation (for filtering echoes)
     pub client_id: Uuid,
-    pub version: u64,
+    #[serde(rename = "Insert", skip_serializing_if = "Option::is_none")]
+    pub insert: Option<InsertOp>,
+    #[serde(rename = "Delete", skip_serializing_if = "Option::is_none")]
+    pub delete: Option<DeleteOp>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InsertOp {
+    pub position: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DeleteOp {
+    pub position: usize,
+    pub length: usize,
 }
 
 /// WebSocket upgrade handler for a specific document
@@ -101,6 +115,12 @@ async fn handle_socket(socket: WebSocket, document_id: Uuid, state: Arc<AppState
         client_id, document_id, count
     );
 
+    // Send client ID first so frontend can filter its own operations
+    let connected_msg = ServerMessage::Connected { client_id };
+    if let Ok(json) = serde_json::to_string(&connected_msg) {
+        let _ = sender.send(Message::Text(json.into())).await;
+    }
+
     // Send initial document state
     if let Some(doc) = state.documents.get_document(&document_id) {
         let sync_msg = ServerMessage::Sync {
@@ -115,8 +135,8 @@ async fn handle_socket(socket: WebSocket, document_id: Uuid, state: Arc<AppState
     // Task 1: Forward document operations to this client
     let mut send_task = tokio::spawn(async move {
         while let Ok(operation) = rx.recv().await {
-            let msg = operation_to_message(&operation);
-            let server_msg = ServerMessage::Operation { op: msg };
+            let payload = operation_to_payload(&operation);
+            let server_msg = ServerMessage::Operation { op: payload };
             if let Ok(json) = serde_json::to_string(&server_msg) {
                 if sender.send(Message::Text(json.into())).await.is_err() {
                     break;
@@ -218,23 +238,23 @@ fn handle_client_message(
 }
 
 /// Convert Operation to wire format
-fn operation_to_message(op: &Operation) -> OperationMessage {
+fn operation_to_payload(op: &Operation) -> OperationPayload {
     match &op.op_type {
-        OperationType::Insert { position, text } => OperationMessage {
-            op_type: "Insert".to_string(),
-            position: *position,
-            text: Some(text.clone()),
-            length: None,
+        OperationType::Insert { position, text } => OperationPayload {
             client_id: op.client_id,
-            version: op.version,
+            insert: Some(InsertOp {
+                position: *position,
+                text: text.clone(),
+            }),
+            delete: None,
         },
-        OperationType::Delete { position, length } => OperationMessage {
-            op_type: "Delete".to_string(),
-            position: *position,
-            text: None,
-            length: Some(*length),
+        OperationType::Delete { position, length } => OperationPayload {
             client_id: op.client_id,
-            version: op.version,
+            insert: None,
+            delete: Some(DeleteOp {
+                position: *position,
+                length: *length,
+            }),
         },
     }
 }
